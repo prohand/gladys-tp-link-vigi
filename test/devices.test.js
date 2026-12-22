@@ -7,266 +7,307 @@ import {
   DEVICE_TRANSPORTS,
 } from '@gladysassistant/integration-sdk';
 import { createFakeGladys } from '@gladysassistant/integration-sdk/testing';
+import { VigiFleet, createPoller, SCENE_TRIGGERS } from '../src/devices/index.js';
 import {
-  DEVICE_BLUEPRINTS,
-  buildDiscoveredDevices,
-  buildTransportEntries,
-  createPoller,
-  findBlueprintByDevice,
-  identifyDevice,
-} from '../src/devices/index.js';
-import { simulateLanSession } from '../src/devices/plug.js';
+  FEATURE,
+  buildCameraDevice,
+  cameraName,
+  canonicalMac,
+  commandFor,
+  platformIdOf,
+} from '../src/devices/camera.js';
 import { normalizeConfig } from '../src/config.js';
+import {
+  FRONT_HOST,
+  GARDEN_HOST,
+  IMAGE,
+  fakeDeps,
+  fixedCameraData,
+  ptzCameraData,
+} from './helpers.js';
 
-const gladys = createFakeGladys();
-const config = normalizeConfig();
-
-test('every blueprint exposes the required shape', () => {
-  for (const bp of DEVICE_BLUEPRINTS) {
-    assert.equal(typeof bp.key, 'string', 'key must be a string');
-    assert.equal(typeof bp.deviceExternalId, 'function', 'deviceExternalId must be a function');
-    assert.equal(typeof bp.buildDevice, 'function', 'buildDevice must be a function');
-  }
+const config = normalizeConfig({
+  hosts: `${FRONT_HOST}, ${GARDEN_HOST}`,
+  password: 'secret',
 });
 
-test('buildDiscoveredDevices returns one payload per blueprint', () => {
-  const devices = buildDiscoveredDevices(gladys, config);
-  assert.equal(devices.length, DEVICE_BLUEPRINTS.length);
-  for (const device of devices) {
-    assert.equal(typeof device.name, 'string');
-    assert.ok(device.external_id, 'each device has an external_id');
-    assert.ok(Array.isArray(device.features) && device.features.length > 0);
-  }
+/** A fleet over two cameras: a PTZ C540V and a fixed C340I. */
+async function discoveredFleet(gladys = createFakeGladys()) {
+  const fake = fakeDeps({ [FRONT_HOST]: ptzCameraData(), [GARDEN_HOST]: fixedCameraData() });
+  const fleet = new VigiFleet(gladys, fake.deps);
+  fleet.configure(config);
+  await fleet.discover();
+  return { gladys, fleet, fake, front: fleet.entries()[0], garden: fleet.entries()[1] };
+}
+
+const featureKeys = (device) => device.features.map((f) => f.external_id.split(':').pop());
+
+test('a camera is identified by its MAC address, whatever its format', () => {
+  assert.equal(canonicalMac('AA-BB-CC-DD-EE-01'), 'aabbccddee01');
+  assert.equal(canonicalMac('aa:bb:cc:dd:ee:01'), 'aabbccddee01');
+  assert.equal(canonicalMac('AA%3ABB%3ACC%3ADD%3AEE%3A01'), 'aabbccddee01');
+  assert.equal(canonicalMac('192.168.100.110'), undefined, 'an address is not a MAC');
+  assert.equal(platformIdOf({}, '192.168.1.20'), '192.168.1.20', 'the address as a fallback');
+});
+
+test('the camera name is its alias, its model and address otherwise', () => {
+  assert.equal(cameraName({ device_alias: 'Front%20door' }, FRONT_HOST), 'Front door');
+  assert.equal(
+    cameraName({ device_model: 'VIGI C340I 1.0' }, GARDEN_HOST),
+    `VIGI C340I (${GARDEN_HOST})`,
+  );
+  assert.equal(cameraName({}, GARDEN_HOST), `VIGI ${GARDEN_HOST}`);
+});
+
+test('a PTZ camera publishes every feature, a fixed one only what it supports', async () => {
+  const { fleet } = await discoveredFleet();
+  const [ptz, fixed] = fleet.buildDiscoveredDevices();
+  assert.equal(ptz.name, 'Front door');
+  assert.equal(ptz.external_id, 'ext:test-integration:vigi-camera:aabbccddee01');
+  assert.deepEqual(featureKeys(ptz), [
+    FEATURE.IMAGE,
+    FEATURE.MOTION,
+    FEATURE.MOTION_DETECTION,
+    FEATURE.ALARM,
+    FEATURE.LED,
+    FEATURE.PRIVACY,
+    FEATURE.SIREN,
+    FEATURE.PRESET,
+  ]);
+  assert.deepEqual(featureKeys(fixed), [
+    FEATURE.IMAGE,
+    FEATURE.MOTION,
+    FEATURE.MOTION_DETECTION,
+    FEATURE.LED,
+  ]);
 });
 
 test('Gladys accepts the discovery payload', async () => {
-  // The SDK fake checks the payload like the host API does: external_id
-  // prefix, known category/type/unit, poll_frequency... A refusal is a 400
-  // for the WHOLE list, so no device would show up in the Discovery tab.
-  // Since SDK 0.16.1 it also refuses a feature missing a column Gladys needs
-  // to create it (see the next test).
-  const fresh = createFakeGladys();
-  await fresh.publishDiscoveredDevices(buildDiscoveredDevices(fresh, config));
-  assert.equal(fresh.fake.discoveredDevices.length, DEVICE_BLUEPRINTS.length);
+  // The SDK fake checks it like the host API: external_id prefix, known
+  // category/type, poll_frequency, and the NOT NULL columns of every feature.
+  const { gladys, fleet } = await discoveredFleet();
+  await gladys.publishDiscoveredDevices(fleet.buildDiscoveredDevices());
+  assert.equal(gladys.fake.discoveredDevices.length, 2);
 });
 
-test('every feature carries the columns Gladys needs to create it', () => {
-  // Gladys stores these columns NOT NULL, without a default. The discovery
-  // publication does not check them on every core: a missing one then fails
-  // only when the user clicks "Add", with an HTTP 422 such as
-  // "t_device_feature.min cannot be null". The SDK fake refuses it on
-  // publication (previous test); this one names the faulty feature, and also
-  // checks that min does not exceed max, which the fake leaves alone.
-  for (const device of buildDiscoveredDevices(gladys, config)) {
+test('every feature carries the columns Gladys needs to create it', async () => {
+  const { fleet } = await discoveredFleet();
+  for (const device of fleet.buildDiscoveredDevices()) {
     for (const feature of device.features) {
-      const where = `${device.name} / ${feature.name ?? feature.external_id}`;
+      const where = `${device.name} / ${feature.name}`;
       assert.ok(typeof feature.name === 'string' && feature.name.length > 0, `${where}: name`);
-      assert.ok(Number.isFinite(feature.min), `${where}: min must be a finite number`);
-      assert.ok(Number.isFinite(feature.max), `${where}: max must be a finite number`);
-      assert.ok(feature.min <= feature.max, `${where}: min must not exceed max`);
+      assert.ok(Number.isFinite(feature.min), `${where}: min`);
+      assert.ok(Number.isFinite(feature.max), `${where}: max`);
+      assert.ok(feature.min <= feature.max, `${where}: min <= max`);
       assert.equal(typeof feature.read_only, 'boolean', `${where}: read_only`);
       assert.equal(typeof feature.has_feedback, 'boolean', `${where}: has_feedback`);
     }
   }
 });
 
-test('Gladys polls exactly the devices that implement onPoll', () => {
-  // A device carrying a `poll_frequency` is polled: a recent core sets
-  // `should_poll: true` on it by itself, an older one needs it explicit, and
-  // an explicit `should_poll: false` is never polled on either.
-  const frequencies = Object.values(DEVICE_POLL_FREQUENCIES);
-  for (const bp of DEVICE_BLUEPRINTS) {
-    const device = bp.buildDevice(gladys, config);
-    if (typeof bp.onPoll === 'function') {
-      assert.ok(frequencies.includes(device.poll_frequency), `${bp.key}: invalid poll_frequency`);
-      assert.equal(
-        device.should_poll,
-        true,
-        `${bp.key}: the older cores poll only with should_poll`,
-      );
-    } else {
-      assert.ok(
-        device.poll_frequency === undefined || device.should_poll === false,
-        `${bp.key}: polled for nothing`,
-      );
-    }
-  }
+test('the camera features use the SDK categories and types', async () => {
+  const { fleet } = await discoveredFleet();
+  const [ptz] = fleet.buildDiscoveredDevices();
+  const byKey = Object.fromEntries(ptz.features.map((f) => [f.external_id.split(':').pop(), f]));
+  assert.equal(byKey.image.category, DEVICE_FEATURE_CATEGORIES.CAMERA);
+  assert.equal(byKey.image.type, DEVICE_FEATURE_TYPES.CAMERA.IMAGE);
+  assert.equal(byKey.motion.category, DEVICE_FEATURE_CATEGORIES.MOTION_SENSOR);
+  assert.equal(byKey.motion.read_only, true);
+  assert.equal(byKey.siren.category, DEVICE_FEATURE_CATEGORIES.SIREN);
+  assert.equal(byKey.preset.type, DEVICE_FEATURE_TYPES.CAMERA.PRESET);
+  assert.deepEqual(byKey.preset.supported_options, [
+    { value: 1, label: 'Gate', sort_order: 0 },
+    { value: 2, label: 'Drive way', sort_order: 1 },
+  ]);
+  assert.equal(ptz.poll_frequency, DEVICE_POLL_FREQUENCIES.EVERY_MINUTES);
+  assert.equal(ptz.should_poll, true);
 });
 
-test('the poller reads a device at the refresh interval of the config', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'] });
-  const fresh = createFakeGladys();
-  const pollDevice = createPoller();
-  const plug = {
-    external_id: DEVICE_BLUEPRINTS.find((bp) => bp.key === 'plug').deviceExternalId(fresh),
-  };
-  const everyFiveMinutes = normalizeConfig({ poll_frequency: 300 });
-
-  assert.equal(await pollDevice(fresh, plug, everyFiveMinutes), true, 'the first poll reads');
-  for (let minute = 1; minute < 5; minute += 1) {
-    t.mock.timers.tick(DEVICE_POLL_FREQUENCIES.EVERY_MINUTES);
-    assert.equal(
-      await pollDevice(fresh, plug, everyFiveMinutes),
-      false,
-      `skipped at ${minute} min`,
-    );
-  }
-  // Gladys' tick may land a little early: the read is still due.
-  t.mock.timers.tick(DEVICE_POLL_FREQUENCIES.EVERY_MINUTES - 50);
-  assert.equal(await pollDevice(fresh, plug, everyFiveMinutes), true, 'read again at 5 min');
+test('a camera reached at two addresses is published once', async () => {
+  const fake = fakeDeps({ [FRONT_HOST]: ptzCameraData(), [GARDEN_HOST]: ptzCameraData() });
+  const fleet = new VigiFleet(createFakeGladys(), fake.deps);
+  fleet.configure(config);
+  await fleet.discover();
+  assert.equal(fleet.buildDiscoveredDevices().length, 1);
 });
 
-test('the poller retries a failed read at the next poll', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'] });
-  const pollDevice = createPoller();
-  const station = {
-    external_id: DEVICE_BLUEPRINTS.find((bp) => bp.key === 'weather-station').deviceExternalId(
-      gladys,
-    ),
-  };
-  t.mock.method(globalThis, 'fetch', async () => {
-    throw new Error('network down');
-  });
-  await assert.rejects(pollDevice(gladys, station, config), /network down/);
-
-  globalThis.fetch.mock.mockImplementation(async () => ({
-    ok: true,
-    json: async () => ({ current: { temperature_2m: 21.4, relative_humidity_2m: 55 } }),
-  }));
-  t.mock.timers.tick(DEVICE_POLL_FREQUENCIES.EVERY_MINUTES);
-  assert.equal(await pollDevice(gladys, station, config), true, 'not delayed by the failure');
-  assert.equal(gladys.fake.lastState(`${station.external_id}:temperature`), 21.4);
+test('the commands translate to the camera API requests', () => {
+  assert.deepEqual(commandFor(FEATURE.LED, 0), ['set', 'led', { config: { enabled: 'off' } }]);
+  assert.deepEqual(commandFor(FEATURE.PRIVACY, 1), [
+    'set',
+    'lens_mask',
+    { lens_mask_info: { enabled: 'on' } },
+  ]);
+  assert.deepEqual(commandFor(FEATURE.PRESET, 2), [
+    'do',
+    'preset',
+    { goto_preset: { channel: 0, id: '2' } },
+  ]);
+  assert.equal(commandFor(FEATURE.MOTION, 1), undefined, 'a sensor is read-only');
 });
 
-test('the poller ignores a device that has nothing to poll', async () => {
-  const pollDevice = createPoller();
-  const switchId = DEVICE_BLUEPRINTS.find((bp) => bp.key === 'switch').deviceExternalId(gladys);
-  assert.equal(await pollDevice(gladys, { external_id: switchId }, config), false);
-  assert.equal(await pollDevice(gladys, { external_id: 'does-not-exist' }, config), false);
+test('a poll publishes the switch states of the camera, then only what changed', async () => {
+  const { gladys, fleet, fake, front } = await discoveredFleet();
+  const device = fleet.deviceExternalId(front);
+  await fleet.poll(device);
+  assert.equal(gladys.fake.lastState(`${device}:motion_detection`), 1);
+  assert.equal(gladys.fake.lastState(`${device}:alarm`), 0);
+  assert.equal(gladys.fake.lastState(`${device}:led`), 1);
+  assert.equal(gladys.fake.lastState(`${device}:privacy`), 0);
+  const published = gladys.fake.states.length;
+
+  fake.cameras[FRONT_HOST].data.led.enabled = 'off';
+  await fleet.poll(device);
+  assert.equal(gladys.fake.states.length, published + 1, 'only the LED changed');
+  assert.equal(gladys.fake.lastState(`${device}:led`), 0);
 });
 
-test('an idle plug publishes its 0 W once, then only as a heartbeat', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'] });
-  const fresh = createFakeGladys();
-  const plug = DEVICE_BLUEPRINTS.find((bp) => bp.key === 'plug');
-  await plug.onPoll(fresh, config);
-  await plug.onPoll(fresh, config);
-  assert.equal(fresh.fake.states.length, 1, 'an unchanged value is not sent again');
-  t.mock.timers.tick(30 * 60 * 1000);
-  await plug.onPoll(fresh, config);
-  assert.equal(fresh.fake.states.length, 2, 're-sent after 30 minutes');
-});
+test('a camera that stops answering fires camera_offline once, then camera_online', async () => {
+  const { gladys, fleet, fake, front } = await discoveredFleet();
+  const device = fleet.deviceExternalId(front);
+  fake.cameras[FRONT_HOST].fail = true;
+  await assert.rejects(fleet.poll(device), /unreachable/);
+  await assert.rejects(fleet.poll(device), /unreachable/);
+  fake.cameras[FRONT_HOST].fail = false;
+  await fleet.poll(device);
 
-test('device external_ids are unique across the catalog', () => {
-  const devices = buildDiscoveredDevices(gladys, config);
-  const ids = devices.map((d) => d.external_id);
-  assert.equal(new Set(ids).size, ids.length, 'no two devices may share an external_id');
-});
-
-test('findBlueprintByDevice routes an external_id back to its owner blueprint', () => {
-  for (const bp of DEVICE_BLUEPRINTS) {
-    const external_id = bp.deviceExternalId(gladys);
-    const found = findBlueprintByDevice(gladys, { external_id });
-    assert.equal(found, bp);
-  }
-});
-
-test('findBlueprintByDevice returns undefined for an unknown device', () => {
-  const found = findBlueprintByDevice(gladys, { external_id: 'does-not-exist' });
-  assert.equal(found, undefined);
-});
-
-test('manifest action keys are unique across blueprints', () => {
-  const keys = DEVICE_BLUEPRINTS.flatMap((bp) => Object.keys(bp.actions ?? {}));
-  assert.equal(new Set(keys).size, keys.length, 'no two blueprints may register the same action');
-});
-
-test('the camera declares a camera/image feature', () => {
-  const cameraBlueprint = DEVICE_BLUEPRINTS.find((bp) => bp.key === 'camera');
-  const device = cameraBlueprint.buildDevice(gladys, config);
-  const imageFeature = device.features.find((f) => f.category === DEVICE_FEATURE_CATEGORIES.CAMERA);
-  assert.ok(imageFeature, 'the camera must carry a camera feature');
-  assert.equal(imageFeature.type, DEVICE_FEATURE_TYPES.CAMERA.IMAGE);
-  assert.equal(imageFeature.read_only, true);
-});
-
-test('onGetImage resolves a base64 JPEG under the 150 KB limit', async () => {
-  const cameraBlueprint = DEVICE_BLUEPRINTS.find((bp) => bp.key === 'camera');
-  const image = await cameraBlueprint.onGetImage(gladys, {
-    device: { external_id: cameraBlueprint.deviceExternalId(gladys) },
-    config,
-  });
-  assert.match(image, /^image\/jpg;base64,/);
-  assert.ok(image.length <= 150 * 1024, 'the image must stay under 150 KB');
-});
-
-test('buildTransportEntries reports one valid entry per dual-channel device', () => {
-  const entries = buildTransportEntries(gladys, config);
-  assert.ok(entries.length > 0, 'the demo plug reports its transport');
-  const validValues = Object.values(DEVICE_TRANSPORTS);
-  for (const entry of entries) {
-    assert.ok(entry.external_id, 'each entry targets a device external_id');
-    assert.ok(validValues.includes(entry.transport), `invalid transport: ${entry.transport}`);
-  }
-});
-
-test('the demo plug honors the GLADYS_PREFER_LOCAL preference', () => {
-  const local = buildTransportEntries(gladys, normalizeConfig({ GLADYS_PREFER_LOCAL: true }));
-  const cloud = buildTransportEntries(gladys, normalizeConfig({ GLADYS_PREFER_LOCAL: false }));
-  const plugId = DEVICE_BLUEPRINTS.find((bp) => bp.key === 'plug').deviceExternalId(gladys);
-  assert.equal(local.find((e) => e.external_id === plugId).transport, DEVICE_TRANSPORTS.LOCAL);
-  assert.equal(cloud.find((e) => e.external_id === plugId).transport, DEVICE_TRANSPORTS.CLOUD);
-});
-
-test('nominal transport entries never carry a leftover degraded flag', () => {
-  const entries = buildTransportEntries(gladys, config);
-  for (const entry of entries) {
-    assert.equal(entry.degraded, undefined, 'nominal entries must clear the degraded state');
-  }
-});
-
-test('the plug reports a degraded cloud fallback when the LAN session is refused', () => {
-  const plugId = DEVICE_BLUEPRINTS.find((bp) => bp.key === 'plug').deviceExternalId(gladys);
-  simulateLanSession(false);
-  try {
-    const entries = buildTransportEntries(gladys, normalizeConfig({ GLADYS_PREFER_LOCAL: true }));
-    const entry = entries.find((e) => e.external_id === plugId);
-    assert.equal(entry.transport, DEVICE_TRANSPORTS.CLOUD, 'falls back to cloud');
-    assert.equal(entry.degraded, true, 'the fallback is flagged degraded');
-    assert.ok(entry.message.en, 'the reason carries at least the mandatory `en` text');
-    assert.ok(entry.message.en.length <= 200, 'tooltip messages are capped at 200 characters');
-  } finally {
-    simulateLanSession(true);
-  }
-});
-
-test('identifyDevice signals a device that implements identify', async () => {
-  const lightId = DEVICE_BLUEPRINTS.find((bp) => bp.key === 'light').deviceExternalId(gladys);
-  const message = await identifyDevice(gladys, lightId, config);
-  assert.match(message.en, /signalling/);
-  assert.ok(message.fr, 'the message is multi-language');
-});
-
-test('identifyDevice explains when the device has no way to signal itself', async () => {
-  const weatherId = DEVICE_BLUEPRINTS.find((bp) => bp.key === 'weather-station').deviceExternalId(
-    gladys,
+  assert.deepEqual(
+    gladys.fake.sceneEvents.map((event) => event.key),
+    [SCENE_TRIGGERS.CAMERA_OFFLINE, SCENE_TRIGGERS.CAMERA_ONLINE],
   );
-  const message = await identifyDevice(gladys, weatherId, config);
-  assert.match(message.en, /no way to signal/);
+  assert.deepEqual(gladys.fake.sceneEvents[0].data, { device, camera_name: 'Front door' });
+  assert.deepEqual(
+    gladys.fake.transports.filter((t) => t.device_external_id === device).map((t) => t.transport),
+    [DEVICE_TRANSPORTS.UNREACHABLE, DEVICE_TRANSPORTS.LOCAL],
+  );
 });
 
-test('the test_weather action returns a multi-language message', async () => {
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({
-    ok: true,
-    json: async () => ({ current: { temperature_2m: 21.4, relative_humidity_2m: 55 } }),
+test('a switch command reaches the camera and is reflected in Gladys', async () => {
+  const { gladys, fleet, fake, front } = await discoveredFleet();
+  const device = { external_id: fleet.deviceExternalId(front) };
+  const feature = { external_id: `${device.external_id}:${FEATURE.PRIVACY}` };
+  await fleet.setValue(device, feature, 1);
+  assert.deepEqual(fake.cameras[FRONT_HOST].calls, [
+    ['set', 'lens_mask', { lens_mask_info: { enabled: 'on' } }],
+  ]);
+  assert.equal(gladys.fake.lastState(feature.external_id), 1);
+});
+
+test('the siren starts, then resets itself in Gladys after the camera stopped it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { gladys, fleet, fake, front } = await discoveredFleet();
+  const device = fleet.deviceExternalId(front);
+  await fleet.startSiren(device);
+  assert.deepEqual(fake.cameras[FRONT_HOST].calls, [
+    ['do', 'msg_alarm', { manual_msg_alarm: { action: 'start' } }],
+  ]);
+  assert.equal(gladys.fake.lastState(`${device}:siren`), 1);
+  t.mock.timers.tick(10_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(gladys.fake.lastState(`${device}:siren`), 0);
+  await fleet.stop();
+});
+
+test('an ONVIF detection sets the motion state and fires one detection event', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { gladys, fleet, front } = await discoveredFleet();
+  const device = fleet.deviceExternalId(front);
+  const person = { key: 'people|IsPeople|', type: 'person', active: true, initial: false };
+
+  await fleet.handleDetection(front, person);
+  await fleet.handleDetection(front, { ...person, key: 'people|IsPeople|zone2' });
+  assert.equal(gladys.fake.lastState(`${device}:motion`), 1);
+  assert.equal(
+    gladys.fake.sceneEvents.length,
+    1,
+    'a second zone of the same type is not a new event',
+  );
+  assert.deepEqual(gladys.fake.sceneEvents[0], {
+    key: SCENE_TRIGGERS.DETECTION,
+    data: { device, detection_type: 'person', camera_name: 'Front door' },
   });
-  try {
-    const weatherStation = DEVICE_BLUEPRINTS.find((bp) => bp.key === 'weather-station');
-    const message = await weatherStation.actions.test_weather(gladys, { fields: {}, config });
-    assert.match(message.en, /21\.4/);
-    assert.match(message.fr, /21\.4/);
-  } finally {
-    globalThis.fetch = realFetch;
+
+  await fleet.handleDetection(front, { ...person, active: false });
+  assert.equal(gladys.fake.lastState(`${device}:motion`), 1, 'zone 2 is still active');
+  // Zone 2 never sends its end: cleared after 30 s.
+  t.mock.timers.tick(30_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(gladys.fake.lastState(`${device}:motion`), 0);
+  assert.equal(gladys.fake.sceneEvents.length, 1, 'no event on the end of a detection');
+  await fleet.stop();
+});
+
+test('the state reported at subscription time is not a new detection', async () => {
+  const { gladys, fleet, front } = await discoveredFleet();
+  await fleet.handleDetection(front, { key: 'm', type: 'motion', active: true, initial: true });
+  assert.equal(gladys.fake.sceneEvents.length, 0);
+  await fleet.stop();
+});
+
+test('a snapshot is captured from the camera and published on its device', async () => {
+  const { gladys, fleet, fake, front } = await discoveredFleet();
+  const device = fleet.deviceExternalId(front);
+  assert.equal(await fleet.takeSnapshot(device), IMAGE);
+  assert.deepEqual(fake.captures[0], { host: FRONT_HOST, username: 'admin', password: 'secret' });
+  assert.deepEqual(gladys.fake.cameraImages, [{ device_external_id: device, image: IMAGE }]);
+});
+
+test('start subscribes to the ONVIF events of every camera, stop releases them', async () => {
+  const { fleet, fake } = await discoveredFleet();
+  fleet.start();
+  assert.deepEqual(
+    fake.listeners.map((listener) => [listener.options.host, listener.started]),
+    [
+      [FRONT_HOST, true],
+      [GARDEN_HOST, true],
+    ],
+  );
+  await fleet.stop();
+  assert.ok(fake.listeners.every((listener) => listener.stopped));
+});
+
+test('a camera unreachable at startup is published once it answers', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const gladys = createFakeGladys();
+  const fake = fakeDeps({ [FRONT_HOST]: ptzCameraData(), [GARDEN_HOST]: fixedCameraData() });
+  fake.cameras[GARDEN_HOST].fail = true;
+  const fleet = new VigiFleet(gladys, fake.deps);
+  fleet.configure(normalizeConfig({ ...config, onvif_events: false, snapshot_interval: 0 }));
+  await fleet.discover();
+  assert.equal(fleet.buildDiscoveredDevices().length, 1);
+
+  fake.cameras[GARDEN_HOST].fail = false;
+  fleet.start();
+  t.mock.timers.tick(5 * 60_000);
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
   }
+  assert.equal(gladys.fake.discoveredDevices.length, 2);
+  await fleet.stop();
+});
+
+test('the poller reads a camera at the refresh interval of the config', async (t) => {
+  const { fleet, front } = await discoveredFleet();
+  let now = 0;
+  fleet.now = () => now;
+  const pollDevice = createPoller(fleet);
+  const device = { external_id: fleet.deviceExternalId(front) };
+  const everyFiveMinutes = normalizeConfig({ poll_frequency: 300 });
+  assert.equal(await pollDevice(device, everyFiveMinutes), true, 'the first poll reads');
+  now += 4 * 60_000;
+  assert.equal(await pollDevice(device, everyFiveMinutes), false, 'skipped at 4 min');
+  now += 60_000 - 50;
+  assert.equal(await pollDevice(device, everyFiveMinutes), true, 'read again at 5 min');
+  assert.equal(await pollDevice({ external_id: 'unknown' }, everyFiveMinutes), false);
+  t.diagnostic('the poller skips unknown devices');
+});
+
+test('buildCameraDevice only depends on the camera identity and answers', () => {
+  const gladys = createFakeGladys();
+  const device = buildCameraDevice(gladys, {
+    platformId: 'aabbccddee02',
+    name: 'Garden',
+    data: fixedCameraData(),
+  });
+  assert.equal(device.external_id, 'ext:test-integration:vigi-camera:aabbccddee02');
 });
