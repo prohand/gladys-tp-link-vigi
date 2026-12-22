@@ -13,5 +13,26 @@ the notes of the version's GitHub Release.
 ### Added
 
 - First version of the TP-Link VIGI integration, created from the Gladys JavaScript template.
+- Local control of VIGI cameras through their HTTPS API (no cloud): one Gladys device per
+  camera with its image, detection state, motion detection, alarm on detection, siren,
+  status LED, privacy mode and PTZ presets, depending on what the camera supports.
+- Real-time detections (motion, person, vehicle, line crossing, intrusion, tampering,
+  loitering, abnormal sound) through an ONVIF pull-point subscription.
+- Camera images grabbed from the RTSP sub-stream, on demand and at a configurable interval
+  (ffmpeg added to the Docker image).
+- Scene triggers `detection`, `camera_offline` and `camera_online`; scene actions
+  `take_snapshot`, `start_siren`, `stop_siren` and `goto_preset`; the `vigi_cameras`
+  dashboard widget; the `test_connection` action of the Configuration screen.
+- Local/unreachable transport badge per camera, and a rediscovery every 5 minutes of the
+  cameras unreachable at startup.
+- Manifest texts and documentation in English, French, German and Spanish, and a cover image.
+
+### Changed
+
+- `@gladysassistant/integration-sdk` checked at its latest version (0.16.1).
+
+### Removed
+
+- The demo devices and the Open-Meteo weather example of the template.
 
 [Unreleased]: https://github.com/prohand/gladys-tp-link-vigi/commits/main

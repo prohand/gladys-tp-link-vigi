@@ -11,7 +11,8 @@
 FROM node:24-alpine
 
 # dumb-init: handles signals (SIGTERM) correctly for a graceful shutdown.
-RUN apk add --no-cache dumb-init
+# ffmpeg: grabs the camera images from their RTSP stream (src/vigi/snapshot.js).
+RUN apk add --no-cache dumb-init ffmpeg
 
 WORKDIR /app
 

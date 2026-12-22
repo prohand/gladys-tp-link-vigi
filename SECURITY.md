@@ -24,8 +24,11 @@ once users can update.
 
 ## Scope
 
-In scope: the code of this repository and the Docker image it publishes.
+In scope: the code of this repository and the Docker image it publishes, including how it
+handles the camera password (stored in the Gladys configuration, never logged) and the
+images it reads from the cameras on the local network.
 
 Out of scope: Gladys Assistant itself (report to
 [GladysAssistant/Gladys](https://github.com/GladysAssistant/Gladys/security)) and
-the third-party services and APIs this integration talks to.
+the third-party services and APIs this integration talks to, such as the firmware of the
+TP-Link VIGI cameras (report those to TP-Link).

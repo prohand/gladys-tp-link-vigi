@@ -3,147 +3,455 @@
   "type": "device",
   "name": "TP-Link VIGI",
   "description": {
-    "en": "Caméras professionnelles VIGI",
-    "fr": "Intégration TP-Link VIGI pour Gladys Assistant.",
-    "de": "TP-Link VIGI-Integration für Gladys Assistant.",
-    "es": "Integración de TP-Link VIGI para Gladys Assistant."
+    "en": "Local control of TP-Link VIGI cameras: images, detections, siren and settings.",
+    "fr": "Caméras TP-Link VIGI en local : images, détections, sirène et réglages.",
+    "de": "TP-Link VIGI-Kameras lokal: Bilder, Erkennungen, Sirene und Einstellungen.",
+    "es": "Cámaras TP-Link VIGI en local: imágenes, detecciones, sirena y ajustes."
   },
   "version": "1.0.0",
   "docker_image": "ghcr.io/prohand/gladys-tp-link-vigi:1.0.0",
   "gladys_version": ">=5.1.0",
   "cover_image": "https://raw.githubusercontent.com/prohand/gladys-tp-link-vigi/main/cover.png",
   "categories": ["security"],
-  "transports": ["local", "cloud"],
+  "transports": ["local"],
   "config_schema": [
     {
       "key": "intro",
       "type": "section",
-      "label": { "en": "Getting started", "fr": "Pour commencer" },
+      "label": {
+        "en": "Your VIGI cameras",
+        "fr": "Vos caméras VIGI",
+        "de": "Ihre VIGI-Kameras",
+        "es": "Sus cámaras VIGI"
+      },
       "description": {
-        "en": "The demo weather station reads real data from the free Open-Meteo API: pick the coordinates to observe. No account, no API key.",
-        "fr": "La station météo de démonstration lit de vraies données via l'API gratuite Open-Meteo : choisissez les coordonnées à observer. Pas de compte, pas de clé d'API."
+        "en": "The integration talks to the cameras on your local network, without the cloud. Give each camera a fixed IP address in your router, and use the password of its local admin account (the one of the camera web page). For the detections, keep ONVIF enabled on the camera.",
+        "fr": "L'intégration dialogue avec les caméras sur votre réseau local, sans cloud. Donnez à chaque caméra une adresse IP fixe dans votre box, et utilisez le mot de passe de son compte admin local (celui de la page web de la caméra). Pour les détections, laissez ONVIF activé sur la caméra.",
+        "de": "Die Integration spricht mit den Kameras im lokalen Netzwerk, ohne Cloud. Geben Sie jeder Kamera eine feste IP-Adresse im Router und verwenden Sie das Passwort ihres lokalen Admin-Kontos (das der Weboberfläche der Kamera). Lassen Sie ONVIF für die Erkennungen auf der Kamera aktiviert.",
+        "es": "La integración se comunica con las cámaras en su red local, sin nube. Asigne a cada cámara una dirección IP fija en su router y use la contraseña de su cuenta admin local (la de la página web de la cámara). Para las detecciones, mantenga ONVIF activado en la cámara."
       },
       "links": [
         {
-          "url": "https://open-meteo.com/en/docs",
-          "label": { "en": "Open-Meteo documentation", "fr": "Documentation Open-Meteo" }
+          "url": "https://github.com/prohand/gladys-tp-link-vigi/blob/main/docs/en.md",
+          "label": {
+            "en": "Setup guide",
+            "fr": "Guide d'installation",
+            "de": "Einrichtungsanleitung",
+            "es": "Guía de instalación"
+          }
         }
       ]
     },
     {
-      "key": "latitude",
-      "type": "number",
-      "label": { "en": "Latitude", "fr": "Latitude" },
-      "description": {
-        "en": "Latitude used for the demo weather sensor.",
-        "fr": "Latitude utilisée par le capteur météo de démonstration."
+      "key": "hosts",
+      "type": "string",
+      "label": {
+        "en": "Camera addresses",
+        "fr": "Adresses des caméras",
+        "de": "Kameraadressen",
+        "es": "Direcciones de las cámaras"
       },
-      "placeholder": { "en": "e.g. 48.8566", "fr": "ex. 48.8566" },
-      "required": true,
-      "default": 48.8566,
-      "min": -90,
-      "max": 90
+      "description": {
+        "en": "IP addresses of the cameras, separated by commas.",
+        "fr": "Adresses IP des caméras, séparées par des virgules.",
+        "de": "IP-Adressen der Kameras, durch Kommas getrennt.",
+        "es": "Direcciones IP de las cámaras, separadas por comas."
+      },
+      "placeholder": {
+        "en": "e.g. 192.168.1.20, 192.168.1.21",
+        "fr": "ex. 192.168.1.20, 192.168.1.21",
+        "de": "z. B. 192.168.1.20, 192.168.1.21",
+        "es": "p. ej. 192.168.1.20, 192.168.1.21"
+      },
+      "required": true
     },
     {
-      "key": "longitude",
-      "type": "number",
-      "label": { "en": "Longitude", "fr": "Longitude" },
-      "description": {
-        "en": "Longitude used for the demo weather sensor.",
-        "fr": "Longitude utilisée par le capteur météo de démonstration."
+      "key": "username",
+      "type": "string",
+      "label": {
+        "en": "User name",
+        "fr": "Nom d'utilisateur",
+        "de": "Benutzername",
+        "es": "Nombre de usuario"
       },
-      "placeholder": { "en": "e.g. 2.3522", "fr": "ex. 2.3522" },
-      "required": true,
-      "default": 2.3522,
-      "min": -180,
-      "max": 180
-    },
-    {
-      "key": "unit",
-      "type": "select",
-      "label": { "en": "Temperature unit", "fr": "Unité de température" },
+      "description": {
+        "en": "Local account of the cameras, admin on VIGI cameras.",
+        "fr": "Compte local des caméras, admin sur les caméras VIGI.",
+        "de": "Lokales Konto der Kameras, admin bei VIGI-Kameras.",
+        "es": "Cuenta local de las cámaras, admin en las cámaras VIGI."
+      },
       "required": false,
-      "default": "celsius",
-      "options": [
-        { "value": "celsius", "label": { "en": "Celsius", "fr": "Celsius" } },
-        { "value": "fahrenheit", "label": { "en": "Fahrenheit", "fr": "Fahrenheit" } }
-      ]
+      "default": "admin"
+    },
+    {
+      "key": "password",
+      "type": "secret",
+      "label": {
+        "en": "Password",
+        "fr": "Mot de passe",
+        "de": "Passwort",
+        "es": "Contraseña"
+      },
+      "description": {
+        "en": "Password of this account, the same on every camera.",
+        "fr": "Mot de passe de ce compte, le même sur toutes les caméras.",
+        "de": "Passwort dieses Kontos, auf allen Kameras gleich.",
+        "es": "Contraseña de esta cuenta, la misma en todas las cámaras."
+      },
+      "required": true
+    },
+    {
+      "key": "onvif_events",
+      "type": "boolean",
+      "label": {
+        "en": "Real-time detections (ONVIF)",
+        "fr": "Détections en temps réel (ONVIF)",
+        "de": "Echtzeit-Erkennungen (ONVIF)",
+        "es": "Detecciones en tiempo real (ONVIF)"
+      },
+      "description": {
+        "en": "Receive motion, person, vehicle and line crossing detections.",
+        "fr": "Recevoir les détections de mouvement, personne, véhicule et franchissement de ligne.",
+        "de": "Bewegungs-, Personen-, Fahrzeug- und Linienerkennungen empfangen.",
+        "es": "Recibir las detecciones de movimiento, persona, vehículo y cruce de línea."
+      },
+      "required": false,
+      "default": true
+    },
+    {
+      "key": "snapshot_interval",
+      "type": "number",
+      "label": {
+        "en": "Image refresh (s)",
+        "fr": "Rafraîchissement de l'image (s)",
+        "de": "Bildaktualisierung (s)",
+        "es": "Actualización de la imagen (s)"
+      },
+      "description": {
+        "en": "Seconds between two images sent to Gladys, 0 for on demand only.",
+        "fr": "Secondes entre deux images envoyées à Gladys, 0 pour les images à la demande seulement.",
+        "de": "Sekunden zwischen zwei an Gladys gesendeten Bildern, 0 nur auf Anfrage.",
+        "es": "Segundos entre dos imágenes enviadas a Gladys, 0 solo bajo demanda."
+      },
+      "required": false,
+      "default": 60,
+      "min": 0,
+      "max": 3600
     },
     {
       "key": "poll_frequency",
       "type": "number",
-      "label": { "en": "Refresh interval (s)", "fr": "Intervalle de rafraîchissement (s)" },
+      "label": {
+        "en": "Settings refresh (s)",
+        "fr": "Rafraîchissement des réglages (s)",
+        "de": "Aktualisierung der Einstellungen (s)",
+        "es": "Actualización de los ajustes (s)"
+      },
       "description": {
-        "en": "How often sensors are polled, in seconds (one minute minimum).",
-        "fr": "Fréquence d'interrogation des capteurs, en secondes (une minute minimum)."
+        "en": "How often the camera switches are read, in seconds (one minute minimum).",
+        "fr": "Fréquence de lecture des interrupteurs des caméras, en secondes (une minute minimum).",
+        "de": "Wie oft die Schalter der Kameras gelesen werden, in Sekunden (mindestens eine Minute).",
+        "es": "Frecuencia de lectura de los interruptores de las cámaras, en segundos (un minuto mínimo)."
       },
       "required": false,
-      "default": 300,
+      "default": 60,
       "min": 60,
       "max": 3600
     }
   ],
   "actions": [
     {
-      "key": "test_weather",
-      "label": { "en": "Test the weather provider", "fr": "Tester le fournisseur météo" },
-      "timeout_seconds": 30
-    },
-    {
-      "key": "identify",
-      "label": { "en": "Identify a device", "fr": "Identifier un appareil" },
-      "fields": [
-        {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Device", "fr": "Appareil" },
-          "required": true
-        }
-      ]
+      "key": "test_connection",
+      "label": {
+        "en": "Test the cameras",
+        "fr": "Tester les caméras",
+        "de": "Kameras testen",
+        "es": "Probar las cámaras"
+      },
+      "timeout_seconds": 60
     }
   ],
   "scene_triggers": [
     {
-      "key": "motion_detected",
-      "label": { "en": "Motion detected", "fr": "Mouvement détecté" },
+      "key": "detection",
+      "label": {
+        "en": "VIGI detection",
+        "fr": "Détection VIGI",
+        "de": "VIGI-Erkennung",
+        "es": "Detección VIGI"
+      },
       "description": {
-        "en": "A demo motion sensor saw a person or an animal move.",
-        "fr": "Un détecteur de démonstration a vu bouger une personne ou un animal."
+        "en": "A camera detected motion, a person, a vehicle, a line crossing…",
+        "fr": "Une caméra a détecté un mouvement, une personne, un véhicule, un franchissement de ligne…",
+        "de": "Eine Kamera hat Bewegung, eine Person, ein Fahrzeug, eine Linienüberquerung… erkannt.",
+        "es": "Una cámara detectó movimiento, una persona, un vehículo, un cruce de línea…"
       },
       "fields": [
         {
           "key": "device",
           "type": "select",
           "source": "devices",
-          "label": { "en": "Sensor", "fr": "Détecteur" }
+          "label": {
+            "en": "Camera",
+            "fr": "Caméra",
+            "de": "Kamera",
+            "es": "Cámara"
+          }
         },
         {
-          "key": "target",
+          "key": "detection_type",
           "type": "multi_select",
-          "label": { "en": "What moved", "fr": "Ce qui a bougé" },
+          "label": {
+            "en": "Detection types",
+            "fr": "Types de détection",
+            "de": "Erkennungsarten",
+            "es": "Tipos de detección"
+          },
           "options": [
-            { "value": "person", "label": { "en": "Person", "fr": "Personne" } },
-            { "value": "animal", "label": { "en": "Animal", "fr": "Animal" } }
+            {
+              "value": "motion",
+              "label": {
+                "en": "Motion",
+                "fr": "Mouvement",
+                "de": "Bewegung",
+                "es": "Movimiento"
+              }
+            },
+            {
+              "value": "person",
+              "label": {
+                "en": "Person",
+                "fr": "Personne",
+                "de": "Person",
+                "es": "Persona"
+              }
+            },
+            {
+              "value": "vehicle",
+              "label": {
+                "en": "Vehicle",
+                "fr": "Véhicule",
+                "de": "Fahrzeug",
+                "es": "Vehículo"
+              }
+            },
+            {
+              "value": "line_crossing",
+              "label": {
+                "en": "Line crossing",
+                "fr": "Franchissement de ligne",
+                "de": "Linienüberquerung",
+                "es": "Cruce de línea"
+              }
+            },
+            {
+              "value": "intrusion",
+              "label": {
+                "en": "Intrusion",
+                "fr": "Intrusion",
+                "de": "Eindringen",
+                "es": "Intrusión"
+              }
+            },
+            {
+              "value": "tamper",
+              "label": {
+                "en": "Tampering",
+                "fr": "Sabotage",
+                "de": "Sabotage",
+                "es": "Sabotaje"
+              }
+            },
+            {
+              "value": "loitering",
+              "label": {
+                "en": "Loitering",
+                "fr": "Rôdeur",
+                "de": "Herumlungern",
+                "es": "Merodeo"
+              }
+            },
+            {
+              "value": "audio_anomaly",
+              "label": {
+                "en": "Abnormal sound",
+                "fr": "Son anormal",
+                "de": "Ungewöhnliches Geräusch",
+                "es": "Sonido anómalo"
+              }
+            },
+            {
+              "value": "smart_event",
+              "label": {
+                "en": "Other smart detection",
+                "fr": "Autre détection intelligente",
+                "de": "Andere intelligente Erkennung",
+                "es": "Otra detección inteligente"
+              }
+            }
           ]
         }
       ],
       "variables": [
         {
-          "key": "target",
+          "key": "detection_type",
           "type": "string",
-          "label": { "en": "What moved", "fr": "Ce qui a bougé" }
+          "label": {
+            "en": "Detection type",
+            "fr": "Type de détection",
+            "de": "Erkennungsart",
+            "es": "Tipo de detección"
+          }
+        },
+        {
+          "key": "camera_name",
+          "type": "string",
+          "label": {
+            "en": "Camera name",
+            "fr": "Nom de la caméra",
+            "de": "Kameraname",
+            "es": "Nombre de la cámara"
+          }
+        }
+      ]
+    },
+    {
+      "key": "camera_offline",
+      "label": {
+        "en": "VIGI camera unreachable",
+        "fr": "Caméra VIGI injoignable",
+        "de": "VIGI-Kamera nicht erreichbar",
+        "es": "Cámara VIGI inaccesible"
+      },
+      "description": {
+        "en": "A camera stopped answering on the local network.",
+        "fr": "Une caméra ne répond plus sur le réseau local.",
+        "de": "Eine Kamera antwortet nicht mehr im lokalen Netzwerk.",
+        "es": "Una cámara dejó de responder en la red local."
+      },
+      "fields": [
+        {
+          "key": "device",
+          "type": "select",
+          "source": "devices",
+          "label": {
+            "en": "Camera",
+            "fr": "Caméra",
+            "de": "Kamera",
+            "es": "Cámara"
+          }
+        }
+      ],
+      "variables": [
+        {
+          "key": "camera_name",
+          "type": "string",
+          "label": {
+            "en": "Camera name",
+            "fr": "Nom de la caméra",
+            "de": "Kameraname",
+            "es": "Nombre de la cámara"
+          }
+        }
+      ]
+    },
+    {
+      "key": "camera_online",
+      "label": {
+        "en": "VIGI camera back online",
+        "fr": "Caméra VIGI de retour",
+        "de": "VIGI-Kamera wieder online",
+        "es": "Cámara VIGI de nuevo en línea"
+      },
+      "description": {
+        "en": "An unreachable camera answers again.",
+        "fr": "Une caméra injoignable répond de nouveau.",
+        "de": "Eine nicht erreichbare Kamera antwortet wieder.",
+        "es": "Una cámara inaccesible vuelve a responder."
+      },
+      "fields": [
+        {
+          "key": "device",
+          "type": "select",
+          "source": "devices",
+          "label": {
+            "en": "Camera",
+            "fr": "Caméra",
+            "de": "Kamera",
+            "es": "Cámara"
+          }
+        }
+      ],
+      "variables": [
+        {
+          "key": "camera_name",
+          "type": "string",
+          "label": {
+            "en": "Camera name",
+            "fr": "Nom de la caméra",
+            "de": "Kameraname",
+            "es": "Nombre de la cámara"
+          }
         }
       ]
     }
   ],
   "scene_actions": [
     {
-      "key": "identify_device",
-      "label": { "en": "Identify a device", "fr": "Identifier un appareil" },
+      "key": "take_snapshot",
+      "label": {
+        "en": "Take a VIGI image",
+        "fr": "Prendre une image VIGI",
+        "de": "VIGI-Bild aufnehmen",
+        "es": "Tomar una imagen VIGI"
+      },
       "description": {
-        "en": "Make a device signal itself (the demo light blinks).",
-        "fr": "Fait se signaler un appareil (la lampe de démonstration clignote)."
+        "en": "Capture a fresh image, then send it with the \"send a camera image\" action.",
+        "fr": "Capture une image fraîche, à envoyer ensuite avec l'action « envoyer une image de caméra ».",
+        "de": "Nimmt ein aktuelles Bild auf, danach mit der Aktion „Kamerabild senden“ verschicken.",
+        "es": "Captura una imagen nueva, para enviarla después con la acción «enviar imagen de cámara»."
+      },
+      "timeout_seconds": 30,
+      "fields": [
+        {
+          "key": "device",
+          "type": "select",
+          "source": "devices",
+          "label": {
+            "en": "Camera",
+            "fr": "Caméra",
+            "de": "Kamera",
+            "es": "Cámara"
+          },
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "key": "captured",
+          "type": "boolean",
+          "label": {
+            "en": "Image captured",
+            "fr": "Image capturée",
+            "de": "Bild aufgenommen",
+            "es": "Imagen capturada"
+          }
+        }
+      ]
+    },
+    {
+      "key": "start_siren",
+      "label": {
+        "en": "Start the VIGI siren",
+        "fr": "Déclencher la sirène VIGI",
+        "de": "VIGI-Sirene auslösen",
+        "es": "Activar la sirena VIGI"
+      },
+      "description": {
+        "en": "Sound and light alarm of the camera, stopped by the camera after a few seconds.",
+        "fr": "Alarme sonore et lumineuse de la caméra, arrêtée par la caméra après quelques secondes.",
+        "de": "Akustischer und optischer Alarm der Kamera, von der Kamera nach einigen Sekunden beendet.",
+        "es": "Alarma sonora y luminosa de la cámara, detenida por la cámara tras unos segundos."
       },
       "timeout_seconds": 15,
       "fields": [
@@ -151,29 +459,115 @@
           "key": "device",
           "type": "select",
           "source": "devices",
-          "label": { "en": "Device", "fr": "Appareil" },
+          "label": {
+            "en": "Camera",
+            "fr": "Caméra",
+            "de": "Kamera",
+            "es": "Cámara"
+          },
           "required": true
         }
-      ],
-      "outputs": [
+      ]
+    },
+    {
+      "key": "stop_siren",
+      "label": {
+        "en": "Stop the VIGI siren",
+        "fr": "Arrêter la sirène VIGI",
+        "de": "VIGI-Sirene stoppen",
+        "es": "Detener la sirena VIGI"
+      },
+      "timeout_seconds": 15,
+      "fields": [
         {
-          "key": "signalled",
-          "type": "boolean",
-          "label": { "en": "Device signalled", "fr": "Appareil signalé" }
+          "key": "device",
+          "type": "select",
+          "source": "devices",
+          "label": {
+            "en": "Camera",
+            "fr": "Caméra",
+            "de": "Kamera",
+            "es": "Cámara"
+          },
+          "required": true
+        }
+      ]
+    },
+    {
+      "key": "goto_preset",
+      "label": {
+        "en": "Move to a VIGI preset",
+        "fr": "Aller à une position VIGI",
+        "de": "VIGI-Position anfahren",
+        "es": "Ir a una posición VIGI"
+      },
+      "description": {
+        "en": "Move a pan-tilt camera to one of its saved positions.",
+        "fr": "Oriente une caméra motorisée vers l'une de ses positions enregistrées.",
+        "de": "Richtet eine schwenkbare Kamera auf eine ihrer gespeicherten Positionen aus.",
+        "es": "Orienta una cámara motorizada hacia una de sus posiciones guardadas."
+      },
+      "timeout_seconds": 15,
+      "fields": [
+        {
+          "key": "device",
+          "type": "select",
+          "source": "devices",
+          "label": {
+            "en": "Camera",
+            "fr": "Caméra",
+            "de": "Kamera",
+            "es": "Cámara"
+          },
+          "required": true
+        },
+        {
+          "key": "preset",
+          "type": "number",
+          "label": {
+            "en": "Preset number",
+            "fr": "Numéro de la position",
+            "de": "Positionsnummer",
+            "es": "Número de la posición"
+          },
+          "required": true,
+          "min": 0,
+          "max": 255
         }
       ]
     }
   ],
   "widgets": [
     {
-      "key": "demo_status",
-      "label": { "en": "Demo status", "fr": "État de la démo" },
-      "description": {
-        "en": "Live temperature and plug power, plug connection and observed location.",
-        "fr": "Température et puissance en direct, connexion de la prise, position observée."
+      "key": "vigi_cameras",
+      "label": {
+        "en": "VIGI cameras",
+        "fr": "Caméras VIGI",
+        "de": "VIGI-Kameras",
+        "es": "Cámaras VIGI"
       },
-      "icon": "activity",
-      "action_timeout_seconds": 15
+      "description": {
+        "en": "Last image, camera states and detections, siren shortcuts.",
+        "fr": "Dernière image, état des caméras et détections, raccourcis de sirène.",
+        "de": "Letztes Bild, Kamerastatus und Erkennungen, Sirenen-Schnellzugriff.",
+        "es": "Última imagen, estado de las cámaras y detecciones, accesos a la sirena."
+      },
+      "icon": "video",
+      "settings": [
+        {
+          "key": "camera",
+          "type": "select",
+          "source": "devices",
+          "label": {
+            "en": "Camera shown",
+            "fr": "Caméra affichée",
+            "de": "Angezeigte Kamera",
+            "es": "Cámara mostrada"
+          },
+          "required": false
+        }
+      ],
+      "action_timeout_seconds": 30
     }
   ]
 }

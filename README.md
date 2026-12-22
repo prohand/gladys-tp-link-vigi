@@ -1,12 +1,12 @@
 # TP-Link VIGI
 
-Caméras professionnelles VIGI
+Local control of TP-Link VIGI professional cameras from Gladys: images, real-time detections (motion, person, vehicle, line crossing…), siren, privacy mode, status LED and PTZ presets. No cloud: the integration talks to the cameras on the local network (HTTPS API, ONVIF events, RTSP images).
 
-_Intégration TP-Link VIGI pour Gladys Assistant._
+_Caméras TP-Link VIGI en local dans Gladys : images, détections, sirène et réglages._
 
 An external integration for [Gladys Assistant](https://gladysassistant.com), built with the official SDK [`@gladysassistant/integration-sdk`](https://github.com/GladysAssistant/integration-sdk-js) (`^0.16.1`), from the [official JavaScript template](https://github.com/GladysAssistant/integration-template-js).
 
-> Status: in development. Follow the progress in the [issues](https://github.com/prohand/gladys-tp-link-vigi/issues).
+Protocol reference: the Home Assistant custom integration [VIGICam](https://github.com/steveAbratt/VIGICam). Follow the progress in the [issues](https://github.com/prohand/gladys-tp-link-vigi/issues).
 
 ## Install
 

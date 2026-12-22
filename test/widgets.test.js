@@ -1,77 +1,143 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateWidgetContent } from '@gladysassistant/integration-sdk';
+import { validateWidgetContent, validateWidgetImage } from '@gladysassistant/integration-sdk';
 import { createFakeGladys } from '@gladysassistant/integration-sdk/testing';
-import { buildDiscoveredDevices } from '../src/devices/index.js';
-import { simulateLanSession } from '../src/devices/plug.js';
-import { DEMO_STATUS_WIDGET, WIDGETS, refreshWidgets } from '../src/widgets.js';
-import { normalizeConfig } from '../src/config.js';
+import { createApp } from '../src/app.js';
+import { CAMERAS_WIDGET, WIDGET_ACTIONS } from '../src/widgets.js';
+import {
+  FRONT_HOST,
+  GARDEN_HOST,
+  JPEG_BASE64,
+  fakeDeps,
+  fixedCameraData,
+  ptzCameraData,
+} from './helpers.js';
 
-const gladys = createFakeGladys();
-const config = normalizeConfig();
-const demoStatus = WIDGETS[DEMO_STATUS_WIDGET];
+async function connectedApp(
+  config = { hosts: `${FRONT_HOST}, ${GARDEN_HOST}`, password: 'secret' },
+) {
+  const gladys = createFakeGladys({ config: { snapshot_interval: 0, ...config } });
+  const fake = fakeDeps({ [FRONT_HOST]: ptzCameraData(), [GARDEN_HOST]: fixedCameraData() });
+  const app = createApp(gladys, fake.deps);
+  await gladys.connect();
+  return { gladys, fake, app };
+}
 
-// What the SDK passes to onWidgetGet, plus the config index.js adds.
-const getContent = (cfg = config) =>
-  demoStatus.get(gladys, { settings: {}, language: 'en', units: 'metric', config: cfg });
+const content = async (gladys, settings = {}, language = 'en') =>
+  (await gladys.fake.widgetGet(CAMERAS_WIDGET, { settings, language })).data.content;
 
-test('the demo_status content is rendered exactly as sent', async () => {
-  // [] = nothing the core would drop, truncate or trim to the content budget.
-  assert.deepEqual(validateWidgetContent(await getContent()), []);
-});
-
-test('the degraded plug connection content is valid too', async () => {
-  simulateLanSession(false);
-  try {
-    const content = await getContent();
-    assert.deepEqual(validateWidgetContent(content), []);
-    const status = content.components.find((component) => component.type === 'status');
-    assert.ok(
-      status.items.some((item) => item.color === 'warning'),
-      'degraded shows a warning',
-    );
-  } finally {
-    simulateLanSession(true);
-  }
-});
-
-test('the live tiles reference features the integration publishes', async () => {
-  const featureIds = new Set(
-    buildDiscoveredDevices(gladys, config).flatMap((device) =>
-      device.features.map((feature) => feature.external_id),
-    ),
+test('the widget lists the cameras and offers the shortcuts, rendered as sent', async () => {
+  const { gladys, app } = await connectedApp();
+  const widget = await content(gladys);
+  assert.deepEqual(validateWidgetContent(widget), []);
+  const status = widget.components.find((component) => component.type === 'status');
+  assert.deepEqual(
+    status.items.map((item) => [item.label, item.value]),
+    [
+      ['Front door', 'Online'],
+      [`VIGI C340I (${GARDEN_HOST})`, 'Online'],
+    ],
   );
-  const liveTiles = (await getContent()).components.filter((c) => c.device_feature);
-  assert.ok(liveTiles.length > 0, 'the template demonstrates a device-bound tile');
-  for (const tile of liveTiles) {
-    assert.ok(featureIds.has(tile.device_feature), `unknown feature ${tile.device_feature}`);
-  }
-});
-
-test('every button action of the content is handled and answers a short toast', async () => {
-  const buttons = (await getContent()).components.filter((c) => c.type === 'button' && c.action);
-  assert.ok(buttons.length > 0, 'the template demonstrates a widget action');
-  for (const { action } of buttons) {
-    const message = await demoStatus.action(gladys, {
-      actionKey: action.key,
-      params: action.params ?? {},
-      settings: {},
-      config,
-    });
-    assert.ok(message.en, 'the toast carries at least the mandatory `en` text');
-    assert.ok(message.en.length <= 200, 'toasts are capped at 200 characters');
-  }
-});
-
-test('an unknown widget action fails, so the user sees the error', async () => {
-  await assert.rejects(
-    demoStatus.action(gladys, { actionKey: 'unknown', params: {}, settings: {}, config }),
-    /Unknown widget action/,
+  const buttons = widget.components.filter((component) => component.type === 'button');
+  assert.deepEqual(
+    buttons.map((button) => button.action.key),
+    [WIDGET_ACTIONS.SNAPSHOT, WIDGET_ACTIONS.SIREN_START, WIDGET_ACTIONS.SIREN_STOP],
   );
+  assert.equal(buttons[1].action.confirm, true, 'the siren asks before sounding');
+  await app.stop();
 });
 
-test('refreshWidgets nudges every widget', () => {
-  const fresh = createFakeGladys();
-  refreshWidgets(fresh);
-  assert.deepEqual(fresh.fake.widgetRefreshes, Object.keys(WIDGETS));
+test('a camera without siren only offers the image shortcut', async () => {
+  const { gladys, app } = await connectedApp();
+  const garden = gladys.fake.discoveredDevices[1].external_id;
+  const widget = await content(gladys, { camera: garden });
+  const buttons = widget.components.filter((component) => component.type === 'button');
+  assert.deepEqual(
+    buttons.map((button) => button.action.key),
+    [WIDGET_ACTIONS.SNAPSHOT],
+  );
+  await app.stop();
+});
+
+test('the last image and detection show up, in the user language', async () => {
+  const { gladys, fake, app } = await connectedApp();
+  const front = gladys.fake.discoveredDevices[0].external_id;
+  await gladys.fake.widgetAction(CAMERAS_WIDGET, WIDGET_ACTIONS.SNAPSHOT, { device: front });
+  await fake.listeners[0].options.onDetection({
+    key: 'k',
+    type: 'person',
+    active: true,
+    initial: false,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const widget = await content(gladys, {}, 'fr');
+  assert.deepEqual(validateWidgetContent(widget), []);
+  const image = widget.components.find((component) => component.type === 'image');
+  assert.match(image.key, /^snap-aabbccddee01-/);
+  const status = widget.components.find((component) => component.type === 'status');
+  assert.match(status.items[0].value, /^Personne · /);
+
+  const served = await gladys.fake.widgetGetImage(image.key);
+  assert.equal(served.success, true);
+  assert.equal(served.data.image, JPEG_BASE64, 'raw base64, without the data prefix');
+  assert.deepEqual(validateWidgetImage(served.data.image), []);
+  await app.stop();
+});
+
+test('an image key no longer served fails cleanly', async () => {
+  const { gladys, app } = await connectedApp();
+  const ack = await gladys.fake.widgetGetImage('snap-unknown-1');
+  assert.equal(ack.success, false);
+  await app.stop();
+});
+
+test('the widget buttons run on the camera and answer a toast', async () => {
+  const { gladys, fake, app } = await connectedApp();
+  const front = gladys.fake.discoveredDevices[0].external_id;
+  const ack = await gladys.fake.widgetAction(CAMERAS_WIDGET, WIDGET_ACTIONS.SIREN_START, {
+    device: front,
+  });
+  assert.equal(ack.success, true);
+  assert.deepEqual(fake.cameras[FRONT_HOST].calls, [
+    ['do', 'msg_alarm', { manual_msg_alarm: { action: 'start' } }],
+  ]);
+  const unknown = await gladys.fake.widgetAction(CAMERAS_WIDGET, 'nope', {});
+  assert.equal(unknown.success, false);
+  await app.stop();
+});
+
+test('an unreachable camera is shown as such, without shortcuts', async () => {
+  const { gladys, fake, app } = await connectedApp({ hosts: FRONT_HOST, password: 'secret' });
+  fake.cameras[FRONT_HOST].fail = true;
+  await gladys.fake.poll(gladys.fake.discoveredDevices[0]);
+  const widget = await content(gladys, {}, 'de');
+  assert.deepEqual(validateWidgetContent(widget), []);
+  const status = widget.components.find((component) => component.type === 'status');
+  assert.equal(status.items[0].value, 'Nicht erreichbar');
+  assert.equal(widget.components.filter((component) => component.type === 'button').length, 0);
+  await app.stop();
+});
+
+test('without any camera the widget explains what to do', async () => {
+  const { gladys, app } = await connectedApp({});
+  const widget = await content(gladys);
+  assert.deepEqual(validateWidgetContent(widget), []);
+  assert.equal(widget.components[0].type, 'text');
+  await app.stop();
+});
+
+test('a detection nudges the dashboards', async () => {
+  const { gladys, fake, app } = await connectedApp();
+  const before = gladys.fake.widgetRefreshes.length;
+  await fake.listeners[0].options.onDetection({
+    key: 'k',
+    type: 'motion',
+    active: true,
+    initial: false,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(gladys.fake.widgetRefreshes.length > before);
+  assert.equal(gladys.fake.widgetRefreshes.at(-1), CAMERAS_WIDGET);
+  await app.stop();
 });

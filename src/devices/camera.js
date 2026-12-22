@@ -1,125 +1,243 @@
 // -----------------------------------------------------------------------------
-// Device type: CAMERA
-// Illustrates the camera image channel of the SDK (v0.5.0+). A camera is a
-// regular device carrying a `camera`/`image` feature; its images travel
-// through a DEDICATED channel, never through publishState — out of the states
-// history and of the 300 states/minute rate limit.
+// Device type: VIGI CAMERA.
 //
-// Two complementary paths, both using the `image/jpg;base64,...` format
-// (≤ 150 KB per image):
-//   - PUSH: publish a periodic snapshot with `publishCameraImage`
-//     (max 12 images/minute per device — the continuous video stream is out
-//     of scope);
-//   - PULL: answer `onGetImage` with a FRESH capture when Gladys asks for one
-//     (live view of the dashboard widget, chat intent "show me the camera").
-//     The ack is awaited under 15 s instead of the standard 5 s, so an
-//     ffmpeg-style capture fits.
+// One Gladys device per camera, keyed on its MAC address (the address only
+// when the camera does not report one). Its features follow what THIS camera
+// answered: a fixed camera has no PTZ presets, a model without a siren no
+// siren switch.
+//
+//   image              camera/image      still image (RTSP sub-stream)
+//   motion             motion-sensor     any detection in progress (ONVIF events)
+//   motion_detection   switch/binary     motion detection enabled
+//   alarm              switch/binary     sound/light alarm on detection enabled
+//   siren              siren/binary      manual alarm (the camera stops it by itself)
+//   led                switch/binary     status LED
+//   privacy            switch/binary     privacy mode (lens masked)
+//   preset             camera/preset     PTZ preset recall (PTZ models)
+//
+// Feature keys are forever: Gladys keys the features, their history, scenes
+// and dashboards on them.
 // -----------------------------------------------------------------------------
 
 import {
-  createLogger,
   DEVICE_FEATURE_CATEGORIES,
   DEVICE_FEATURE_TYPES,
+  DEVICE_POLL_FREQUENCIES,
 } from '@gladysassistant/integration-sdk';
+import { safeDecode } from '../vigi/client.js';
 
-const DEVICE_TYPE = 'camera';
+export const DEVICE_TYPE = 'vigi-camera';
 
-const logger = createLogger({ name: DEVICE_TYPE });
+export const FEATURE = {
+  IMAGE: 'image',
+  MOTION: 'motion',
+  MOTION_DETECTION: 'motion_detection',
+  ALARM: 'alarm',
+  SIREN: 'siren',
+  LED: 'led',
+  PRIVACY: 'privacy',
+  PRESET: 'preset',
+};
 
-// Unique id coming from the external platform (simulated here).
-const PLATFORM_DEVICE_ID = 'cam-5fb214';
-
-const FEATURE = { IMAGE: 'image' };
-
-// How often the PUSH path publishes a snapshot. Stay well under the limit of
-// 12 images/minute per device (i.e. at most one every 5 s).
-const SNAPSHOT_INTERVAL_MS = 60_000;
-
-// A tiny valid JPEG (1×1 pixel), used to simulate the camera sensor. In a real
-// integration you would NOT embed an image in the code: captureSnapshot()
-// below is where you talk to the actual camera.
-const PLACEHOLDER_JPEG_BASE64 =
-  '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRof' +
-  'Hh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwh' +
-  'MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAAR' +
-  'CAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAA' +
-  'AgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkK' +
-  'FhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWG' +
-  'h4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl' +
-  '5ufo6erx8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCwooor8/P3E//Z';
+const on = (value) => (value === 'on' ? 1 : 0);
+const onOff = (value) => (value ? 'on' : 'off');
 
 /**
- * Capture one frame from the camera and return it in the SDK image format.
- * @returns {Promise<string>} `image/jpg;base64,...` string, ≤ 150 KB.
+ * Switches mirrored from the camera configuration: how to read them from a
+ * poll, and the request that sets them.
  */
-async function captureSnapshot() {
-  // ------------------------------------------------------------------ //
-  // DO THE WORK: grab a real frame from your camera.
-  // e.g. const jpeg = await fetch(`http://${cameraIp}/snapshot.jpg`)
-  //        .then((r) => r.arrayBuffer());
-  //      return `image/jpg;base64,${Buffer.from(jpeg).toString('base64')}`;
-  // or spawn ffmpeg on an RTSP stream and collect one frame.
-  // Keep the result under 150 KB (downscale/re-encode if needed).
-  // ------------------------------------------------------------------ //
-  return `image/jpg;base64,${PLACEHOLDER_JPEG_BASE64}`;
-}
-
-export const camera = {
-  key: DEVICE_TYPE,
-
-  deviceExternalId(gladys) {
-    return gladys.externalIds(DEVICE_TYPE, PLATFORM_DEVICE_ID).device;
+const SWITCHES = {
+  [FEATURE.MOTION_DETECTION]: {
+    name: 'Motion detection',
+    read: (data) => data.motion?.enabled,
+    write: (value) => ['set', 'motion_detection', { motion_det: { enabled: onOff(value) } }],
   },
-
-  buildDevice(gladys) {
-    const ids = gladys.externalIds(DEVICE_TYPE, PLATFORM_DEVICE_ID);
-    return {
-      name: 'Entrance camera',
-      external_id: ids.device,
-      features: [
-        {
-          name: 'Image',
-          external_id: ids.feature(FEATURE.IMAGE),
-          category: DEVICE_FEATURE_CATEGORIES.CAMERA,
-          type: DEVICE_FEATURE_TYPES.CAMERA.IMAGE,
-          // No range for an image (nor for a text feature), but Gladys still
-          // requires min and max: 0/0.
-          min: 0,
-          max: 0,
-          read_only: true,
-          has_feedback: false,
-          // Images never go through the states history.
-          keep_history: false,
-        },
-      ],
-    };
+  [FEATURE.ALARM]: {
+    name: 'Alarm on detection',
+    read: (data) => data.alarm?.enabled,
+    write: (value) => ['set', 'msg_alarm', { chn1_msg_alarm_info: { enabled: onOff(value) } }],
   },
-
-  // PULL path: Gladys needs a FRESH image right now (dashboard live view,
-  // chat intent). Resolve the capture; the SDK acks it back as `data.image`.
-  // Signature: (gladys, { device, config }) — this demo needs none of it.
-  async onGetImage() {
-    logger.info('onGetImage -> capturing a fresh frame');
-    return captureSnapshot();
+  [FEATURE.LED]: {
+    name: 'Status LED',
+    read: (data) => data.led?.enabled,
+    write: (value) => ['set', 'led', { config: { enabled: onOff(value) } }],
   },
-
-  // PUSH path: publish a periodic snapshot so the dashboard widget stays
-  // up to date even when nobody asked. Same startPush/cleanup contract as the
-  // motion sensor.
-  startPush(gladys) {
-    const ids = gladys.externalIds(DEVICE_TYPE, PLATFORM_DEVICE_ID);
-    logger.info('Starting the periodic snapshot loop...');
-
-    const interval = setInterval(async () => {
-      try {
-        const image = await captureSnapshot();
-        await gladys.publishCameraImage(ids.device, image);
-      } catch (e) {
-        logger.error('publishCameraImage failed', e);
-      }
-    }, SNAPSHOT_INTERVAL_MS);
-
-    // Return a cleanup function, called on disconnection.
-    return () => clearInterval(interval);
+  [FEATURE.PRIVACY]: {
+    name: 'Privacy mode',
+    read: (data) => data.lens_mask?.enabled,
+    write: (value) => ['set', 'lens_mask', { lens_mask_info: { enabled: onOff(value) } }],
   },
 };
+
+/** 12 lowercase hex digits for a MAC-shaped value, otherwise undefined. */
+export function canonicalMac(value) {
+  const text = String(safeDecode(value ?? ''))
+    .trim()
+    .toLowerCase();
+  const match = text.match(/^[0-9a-f]{2}([-:]?)[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}$/);
+  return match ? text.replace(/[-:]/g, '') : undefined;
+}
+
+/** The unique, stable id of a camera: its MAC, the address as a fallback. */
+export function platformIdOf(info, host) {
+  return canonicalMac(info?.mac) ?? host.toLowerCase();
+}
+
+/** "VIGI C540V 1.0" -> "VIGI C540V". */
+export function cleanModel(model) {
+  const text = safeDecode(model);
+  return typeof text === 'string' ? text.replace(/\s+\d+\.\d+$/, '').trim() : undefined;
+}
+
+export function cameraName(info, host) {
+  for (const key of ['device_alias', 'dev_name', 'alias']) {
+    const name = safeDecode(info?.[key]);
+    if (typeof name === 'string' && name.trim()) {
+      return name.trim();
+    }
+  }
+  const model = cleanModel(info?.device_model);
+  return model ? `${model} (${host})` : `VIGI ${host}`;
+}
+
+/** Feature keys this camera supports, from a poll of it. */
+export function supportedFeatures(data) {
+  const keys = [FEATURE.IMAGE, FEATURE.MOTION];
+  for (const [key, definition] of Object.entries(SWITCHES)) {
+    if (definition.read(data) !== undefined) {
+      keys.push(key);
+    }
+  }
+  if (data.alarm) {
+    keys.push(FEATURE.SIREN);
+  }
+  if (Array.isArray(data.presets) && data.presets.length > 0) {
+    keys.push(FEATURE.PRESET);
+  }
+  return keys;
+}
+
+function binary(ids, key, name, category, type, { readOnly }) {
+  return {
+    name,
+    external_id: ids.feature(key),
+    category,
+    type,
+    min: 0,
+    max: 1,
+    read_only: readOnly,
+    has_feedback: !readOnly,
+    keep_history: true,
+  };
+}
+
+function buildFeature(ids, key, data) {
+  const { CAMERA, MOTION_SENSOR, SWITCH, SIREN } = DEVICE_FEATURE_CATEGORIES;
+  const TYPES = DEVICE_FEATURE_TYPES;
+  switch (key) {
+    case FEATURE.IMAGE:
+      return {
+        name: 'Image',
+        external_id: ids.feature(key),
+        category: CAMERA,
+        type: TYPES.CAMERA.IMAGE,
+        min: 0,
+        max: 0,
+        read_only: true,
+        has_feedback: false,
+        keep_history: false,
+      };
+    case FEATURE.MOTION:
+      return binary(ids, key, 'Detection', MOTION_SENSOR, TYPES.SENSOR.BINARY, { readOnly: true });
+    case FEATURE.SIREN:
+      // No feedback: the camera stops its manual alarm by itself.
+      return {
+        ...binary(ids, key, 'Siren', SIREN, TYPES.SIREN.BINARY, { readOnly: false }),
+        has_feedback: false,
+        keep_history: false,
+      };
+    case FEATURE.PRESET: {
+      const values = data.presets.map((preset) => Number(preset.id)).filter(Number.isInteger);
+      return {
+        name: 'Preset',
+        external_id: ids.feature(key),
+        category: CAMERA,
+        type: TYPES.CAMERA.PRESET,
+        min: Math.min(0, ...values),
+        max: Math.max(0, ...values),
+        read_only: false,
+        has_feedback: false,
+        keep_history: false,
+        supported_options: data.presets
+          .filter((preset) => Number.isInteger(Number(preset.id)))
+          .map((preset, index) => ({
+            value: Number(preset.id),
+            label: preset.name,
+            sort_order: index,
+          })),
+      };
+    }
+    default:
+      return binary(ids, key, SWITCHES[key].name, SWITCH, TYPES.SWITCH.BINARY, {
+        readOnly: false,
+      });
+  }
+}
+
+/**
+ * The discovery payload of one camera.
+ * @param {object} gladys SDK client
+ * @param {{ platformId: string, name: string, data: object }} camera
+ */
+export function buildCameraDevice(gladys, camera) {
+  const ids = gladys.externalIds(DEVICE_TYPE, camera.platformId);
+  return {
+    name: camera.name,
+    external_id: ids.device,
+    // The switches mirror the camera configuration, which can change from the
+    // VIGI app: Gladys polls once a minute, the user's interval is applied by
+    // skipping polls (see createPoller).
+    should_poll: true,
+    poll_frequency: DEVICE_POLL_FREQUENCIES.EVERY_MINUTES,
+    features: supportedFeatures(camera.data).map((key) => buildFeature(ids, key, camera.data)),
+  };
+}
+
+/** The states of the switches read in a poll, in the publishStates format. */
+export function statesFromPoll(gladys, platformId, data) {
+  const ids = gladys.externalIds(DEVICE_TYPE, platformId);
+  const states = [];
+  for (const [key, definition] of Object.entries(SWITCHES)) {
+    const value = definition.read(data);
+    if (value !== undefined) {
+      states.push({ device_feature_external_id: ids.feature(key), state: on(value) });
+    }
+  }
+  return states;
+}
+
+/** Feature key of a feature external_id (`<device>:<key>`). */
+export function featureKeyOf(featureExternalId) {
+  return featureExternalId.slice(featureExternalId.lastIndexOf(':') + 1);
+}
+
+/**
+ * The API request a command on a feature translates to, as
+ * `[method, module, payload]`, or undefined for a read-only feature.
+ */
+export function commandFor(featureKey, value) {
+  if (SWITCHES[featureKey]) {
+    return SWITCHES[featureKey].write(Number(value) === 1);
+  }
+  if (featureKey === FEATURE.SIREN) {
+    return sirenCommand(Number(value) === 1);
+  }
+  if (featureKey === FEATURE.PRESET) {
+    return ['do', 'preset', { goto_preset: { channel: 0, id: String(value) } }];
+  }
+  return undefined;
+}
+
+export function sirenCommand(start) {
+  return ['do', 'msg_alarm', { manual_msg_alarm: { action: start ? 'start' : 'stop' } }];
+}

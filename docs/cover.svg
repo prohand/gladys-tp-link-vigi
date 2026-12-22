@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="534" viewBox="0 0 800 534">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1a33"/>
+      <stop offset="1" stop-color="#123a5c"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d5dde6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="800" height="534" fill="url(#bg)"/>
+  <circle cx="660" cy="80" r="220" fill="#1c4f78" opacity="0.35"/>
+  <circle cx="90" cy="500" r="160" fill="#1c4f78" opacity="0.25"/>
+
+  <!-- Detection waves -->
+  <g fill="none" stroke="#3cc6d4" stroke-linecap="round" transform="translate(10 -40)">
+    <path d="M 548 196 A 70 70 0 0 1 548 296" stroke-width="7" opacity="0.9"/>
+    <path d="M 578 166 A 110 110 0 0 1 578 326" stroke-width="7" opacity="0.6"/>
+    <path d="M 608 136 A 150 150 0 0 1 608 356" stroke-width="7" opacity="0.35"/>
+  </g>
+
+  <!-- Bullet camera pictogram -->
+  <g transform="translate(190 110)">
+    <!-- wall mount -->
+    <rect x="-40" y="128" width="36" height="96" rx="8" fill="#9fb3c8"/>
+    <rect x="-8" y="150" width="70" height="20" rx="6" fill="#9fb3c8"/>
+    <!-- body -->
+    <rect x="40" y="70" width="270" height="120" rx="34" fill="url(#body)"/>
+    <!-- sun shield -->
+    <path d="M 30 70 Q 40 40 80 40 L 330 40 Q 350 40 350 62 L 350 78 L 30 78 Z" fill="#e9eef4"/>
+    <!-- lens -->
+    <circle cx="300" cy="130" r="50" fill="#0b1a33"/>
+    <circle cx="300" cy="130" r="38" fill="none" stroke="#3cc6d4" stroke-width="6"/>
+    <circle cx="300" cy="130" r="18" fill="#1f6f9a"/>
+    <circle cx="292" cy="122" r="6" fill="#ffffff" opacity="0.85"/>
+    <!-- status LED -->
+    <circle cx="90" cy="150" r="8" fill="#3cc6d4"/>
+  </g>
+
+  <!-- Name -->
+  <text x="400" y="440" text-anchor="middle" font-family="Lato, DejaVu Sans, sans-serif"
+        font-size="82" font-weight="700" fill="#ffffff">TP-Link VIGI</text>
+  <text x="400" y="490" text-anchor="middle" font-family="Lato, DejaVu Sans, sans-serif"
+        font-size="28" fill="#9fd9e0">Gladys Assistant</text>
+</svg>

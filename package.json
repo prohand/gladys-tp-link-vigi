@@ -2,7 +2,7 @@
   "name": "gladys-tp-link-vigi",
   "version": "1.0.0",
   "private": true,
-  "description": "Official starter template to build an external integration for Gladys Assistant with the JavaScript SDK.",
+  "description": "TP-Link VIGI cameras for Gladys Assistant: local images, detections, siren and settings.",
   "type": "module",
   "main": "index.js",
   "scripts": {

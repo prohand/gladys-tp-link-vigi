@@ -1,41 +1,48 @@
 // -----------------------------------------------------------------------------
-// Scene actions (SDK v0.14+, Gladys 5.1+).
+// Scene actions (SDK v0.14+, Gladys 5.1+), declared in the manifest
+// `scene_actions` and registered by src/app.js with `gladys.onSceneAction`.
 //
-// A scene action is an OPERATION a scene author places in a scene, with
-// parameters and a result: "identify this device", "take a snapshot", "clean
-// these rooms". Each one is declared in the manifest `scene_actions` field
-// (key, label, `fields` in the config_schema grammar, scalar `outputs`) and
-// handled here, keyed by that same `key`; index.js registers every entry with
-// `gladys.onSceneAction(key, ...)`.
+//   - `fields` arrive RESOLVED (scene variables substituted, defaults applied,
+//     validated by the core); a `"source": "devices"` field is the chosen
+//     camera external_id;
+//   - resolve the declared `outputs` (scalars only), or `undefined`;
+//   - throwing fails THIS action only, the scene continues;
+//   - never fire a scene event as a consequence of an action (loop risk).
 //
-// Scene TRIGGERS are the other direction ("this happened"): they are fired by
-// the device that observes the event, see src/devices/motionSensor.js.
-//
-// The rules that matter:
-//   - `fields` arrive RESOLVED: scene variables substituted, defaults applied,
-//     validated by the core; a `"source": "devices"` field is the chosen
-//     device external_id;
-//   - resolve an object of the declared `outputs` (scalars only), readable by
-//     the following actions of the scene, or `undefined` for none. Keys not
-//     declared in the manifest are dropped by the core;
-//   - throwing fails THIS action only: the scene logs it and continues. A
-//     scene action is never a condition: return an output and let the scene
-//     author gate on it;
-//   - never fire a scene event as a consequence of a received action: a scene
-//     bound to that event would loop through the integration.
+// The scene TRIGGERS are fired by the fleet (src/devices/index.js).
 // -----------------------------------------------------------------------------
 
 import { createLogger } from '@gladysassistant/integration-sdk';
-import { signalDevice } from './devices/index.js';
 
 const logger = createLogger({ name: 'scenes' });
 
 export const SCENE_ACTIONS = {
-  // The ack is awaited under the action's `timeout_seconds` (15 s in the
-  // manifest), counted from the moment the scene reaches the action.
-  async identify_device(gladys, { fields, config }) {
-    logger.info(`Scene action identify_device <- ${fields.device}`);
-    const signalled = await signalDevice(gladys, fields.device, config);
-    return { signalled };
+  // Capture an image and publish it on the camera device: the core's "send a
+  // camera image" action of the same scene then sends this fresh one.
+  async take_snapshot(fleet, { fields }) {
+    logger.info(`Scene action take_snapshot <- ${fields.device}`);
+    try {
+      await fleet.takeSnapshot(fields.device);
+      return { captured: true };
+    } catch (err) {
+      // An output, not a failure: the scene author can gate on it.
+      logger.warn(`Snapshot for a scene failed: ${err.message}`);
+      return { captured: false };
+    }
+  },
+
+  async start_siren(fleet, { fields }) {
+    logger.info(`Scene action start_siren <- ${fields.device}`);
+    await fleet.startSiren(fields.device);
+  },
+
+  async stop_siren(fleet, { fields }) {
+    logger.info(`Scene action stop_siren <- ${fields.device}`);
+    await fleet.stopSiren(fields.device);
+  },
+
+  async goto_preset(fleet, { fields }) {
+    logger.info(`Scene action goto_preset <- ${fields.device} #${fields.preset}`);
+    await fleet.gotoPreset(fields.device, fields.preset);
   },
 };

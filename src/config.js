@@ -1,45 +1,71 @@
 // -----------------------------------------------------------------------------
 // Integration configuration.
 //
-// The configuration is filled in by the user in Gladys, from the `config_schema`
-// declared in `gladys-assistant-integration.json`. The SDK fetches it for you
-// (`gladys.getConfig()`) and notifies you of every change through
-// `gladys.onConfigUpdated()`.
-//
-// This module only provides defaults and normalizes the received object, so the
-// rest of the code never has to deal with `undefined`.
+// Filled in by the user in Gladys from the manifest `config_schema`; the SDK
+// fetches it (`gladys.getConfig()`) and notifies every change
+// (`gladys.onConfigUpdated()`). This module provides the defaults and
+// normalizes the received object, so the rest of the code never deals with
+// `undefined` or strings typed in a form.
 // -----------------------------------------------------------------------------
 
 // Defaults: they MUST stay consistent with the `default` values declared in the
-// `config_schema` of the manifest.
+// `config_schema` of the manifest (checked by test/manifest.test.js).
 export const DEFAULT_CONFIG = {
-  latitude: 48.8566, // Paris
-  longitude: 2.3522,
-  unit: 'celsius', // 'celsius' | 'fahrenheit'
-  // Seconds between two reads of the polled sensors. Gladys polls at most once
-  // a minute: slower intervals are applied by skipping polls (see
-  // createPoller in src/devices/index.js).
-  poll_frequency: 300,
-  // Reserved key (NOT in config_schema): because the manifest declares both
-  // 'local' and 'cloud' in its `transports` field, Gladys shows a standard
-  // "Prefer the local connection" toggle and sends the user's choice here.
-  // Read-only for the integration; defaults to true.
-  GLADYS_PREFER_LOCAL: true,
+  // Addresses of the cameras, separated by commas, spaces or new lines.
+  hosts: '',
+  // VIGI cameras have a single local account, `admin`.
+  username: 'admin',
+  password: '',
+  // Real-time detections through ONVIF.
+  onvif_events: true,
+  // Seconds between two published images (0 = only on demand).
+  snapshot_interval: 60,
+  // Seconds between two reads of the camera settings (one minute minimum).
+  poll_frequency: 60,
 };
+
+const MIN_POLL_FREQUENCY = 60;
+// The core accepts 12 images a minute per camera: one every 5 s at most.
+const MIN_SNAPSHOT_INTERVAL = 10;
+
+/** "192.168.1.10, 192.168.1.11\n192.168.1.12" -> unique, trimmed addresses. */
+export function parseHosts(value) {
+  const hosts = String(value ?? '')
+    .split(/[\s,;]+/)
+    .map((host) =>
+      host
+        .trim()
+        .replace(/^https?:\/\//i, '')
+        .replace(/\/.*$/, ''),
+    )
+    .filter(Boolean);
+  return [...new Set(hosts)];
+}
+
+function toNumber(value, fallback) {
+  const number = Number(value);
+  return value === '' || value === null || !Number.isFinite(number) ? fallback : number;
+}
 
 /**
  * Merge the user config with the defaults.
  * @param {Record<string, unknown>} raw config returned by the SDK
  */
 export function normalizeConfig(raw = {}) {
+  const config = { ...DEFAULT_CONFIG, ...raw };
+  const snapshotInterval = toNumber(raw.snapshot_interval, DEFAULT_CONFIG.snapshot_interval);
   return {
-    ...DEFAULT_CONFIG,
-    ...raw,
-    // Force the types: config may arrive as strings from a form.
-    latitude: Number(raw.latitude ?? DEFAULT_CONFIG.latitude),
-    longitude: Number(raw.longitude ?? DEFAULT_CONFIG.longitude),
-    poll_frequency: Number(raw.poll_frequency ?? DEFAULT_CONFIG.poll_frequency),
-    // The preference is a boolean; anything but an explicit false means true.
-    GLADYS_PREFER_LOCAL: raw.GLADYS_PREFER_LOCAL !== false,
+    ...config,
+    hosts: String(config.hosts ?? ''),
+    hostList: parseHosts(config.hosts),
+    username: String(config.username || DEFAULT_CONFIG.username).trim(),
+    password: String(config.password ?? ''),
+    onvif_events: raw.onvif_events !== false && raw.onvif_events !== 'false',
+    snapshot_interval:
+      snapshotInterval <= 0 ? 0 : Math.max(MIN_SNAPSHOT_INTERVAL, Math.round(snapshotInterval)),
+    poll_frequency: Math.max(
+      MIN_POLL_FREQUENCY,
+      toNumber(raw.poll_frequency, DEFAULT_CONFIG.poll_frequency),
+    ),
   };
 }
