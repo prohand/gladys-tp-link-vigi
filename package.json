@@ -1,6 +1,6 @@
 {
   "name": "gladys-tp-link-vigi",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "TP-Link VIGI cameras for Gladys Assistant: local images, detections, siren and settings.",
   "type": "module",

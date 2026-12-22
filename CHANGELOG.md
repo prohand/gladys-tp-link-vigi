@@ -10,6 +10,8 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-22
+
 ### Added
 
 - First version of the TP-Link VIGI integration, created from the Gladys JavaScript template.
@@ -35,4 +37,5 @@ the notes of the version's GitHub Release.
 
 - The demo devices and the Open-Meteo weather example of the template.
 
-[Unreleased]: https://github.com/prohand/gladys-tp-link-vigi/commits/main
+[Unreleased]: https://github.com/prohand/gladys-tp-link-vigi/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/prohand/gladys-tp-link-vigi/releases/tag/v1.1.0
